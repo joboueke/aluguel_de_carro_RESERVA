@@ -19,6 +19,10 @@ services:
       DB_USUARIO: ${DB_USUARIO}
       DB_USUARIO_SENHA: ${DB_USUARIO_SENHA}
       RESERVA: ${RESERVA}
+      FROTA_URL: ${FROTA_URL}
+      COBRANCA_URL: ${COBRANCA_URL}
+      SERVICE_TOKEN: ${SERVICE_TOKEN}
+      CORS_ORIGINS: ${CORS_ORIGINS}
 
 
     restart: unless-stopped
