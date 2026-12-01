@@ -1,41 +1,122 @@
 import {
-  Injectable,
-  NotFoundException,
   BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { Prisma } from '../generated/prisma/client.js';
 import { CreateReservaDto } from './dto/create-reserva.dto.js';
 import { UpdateReservaDto } from './dto/update-reserva.dto.js';
 import { StatusReserva } from './enums/status-reserva.enum.js';
+import { CobrancaClient, FrotaClient } from '../integracao/servicos-externos.js';
+
+// Reservas nestes status ocupam o veículo no período.
+const STATUS_OCUPADOS = [
+  StatusReserva.PENDENTE,
+  StatusReserva.CONFIRMADA,
+  StatusReserva.EM_ANDAMENTO,
+];
+
+const MS_POR_DIA = 86_400_000;
 
 @Injectable()
 export class ReservasService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly logger = new Logger(ReservasService.name);
 
-  create(createReservaDto: CreateReservaDto) {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly frota: FrotaClient,
+    private readonly cobranca: CobrancaClient,
+  ) {}
+
+  async create(createReservaDto: CreateReservaDto) {
     const retirada = new Date(createReservaDto.retiradaPrevista);
     const devolucao = new Date(createReservaDto.devolucaoPrevista);
     this.validarPeriodo(retirada, devolucao);
 
-    const agora = new Date();
+    // 1. Frota: o veículo existe, há bloqueios de manutenção e qual a diária.
+    // O valor enviado pelo cliente (valorEstimado) é ignorado: o valor é calculado aqui.
+    const existe = await this.frota.veiculoExiste(createReservaDto.veiculoId);
+    if (!existe) {
+      throw new BadRequestException('Veículo não encontrado.');
+    }
 
-    return this.prisma.reserva.create({
-      data: {
-        usuario_id: BigInt(createReservaDto.usuarioId),
-        reserva_veiculo_id: BigInt(createReservaDto.veiculoId),
-        reserva_retirada_prevista: retirada,
-        reserva_devolucao_prevista: devolucao,
-        reserva_valor_estimado: createReservaDto.valorEstimado,
+    const bloqueios = await this.frota.listarBloqueios(
+      createReservaDto.veiculoId,
+      retirada,
+      devolucao,
+    );
+    if (bloqueios.length > 0) {
+      throw new ConflictException('O veículo está bloqueado no período solicitado.');
+    }
 
-        reserva_retirada_real: null,
-        reserva_devolucao_real: null,
-        reserva_cancelada: null,
+    const diaria = new Prisma.Decimal(
+      await this.frota.buscarDiaria(createReservaDto.veiculoId),
+    );
+    const dias = Math.max(1, Math.ceil((devolucao.getTime() - retirada.getTime()) / MS_POR_DIA));
+    const valor = diaria.mul(dias);
 
-        reserva_status: StatusReserva.PENDENTE,
-        reserva_criada: agora,
-        reserva_atualizada: agora,
+    // 2. Reserva: confere sobreposição e grava numa transação isolada.
+    const reserva = await this.prisma.$transaction(
+      async (tx) => {
+        const conflito = await tx.reserva.findFirst({
+          where: {
+            reserva_veiculo_id: BigInt(createReservaDto.veiculoId),
+            reserva_status: { in: STATUS_OCUPADOS },
+            reserva_retirada_prevista: { lt: devolucao },
+            reserva_devolucao_prevista: { gt: retirada },
+          },
+          select: { reserva_id: true },
+        });
+
+        if (conflito) {
+          throw new ConflictException('O veículo já está reservado no período solicitado.');
+        }
+
+        const agora = new Date();
+
+        return tx.reserva.create({
+          data: {
+            usuario_id: BigInt(createReservaDto.usuarioId),
+            reserva_veiculo_id: BigInt(createReservaDto.veiculoId),
+            reserva_retirada_prevista: retirada,
+            reserva_devolucao_prevista: devolucao,
+            reserva_valor_estimado: valor,
+
+            reserva_retirada_real: null,
+            reserva_devolucao_real: null,
+            reserva_cancelada: null,
+
+            reserva_status: StatusReserva.PENDENTE,
+            reserva_criada: agora,
+            reserva_atualizada: agora,
+          },
+        });
       },
-    });
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+
+    // 3. Cobrança. Se falhar, a reserva é desfeita (compensação).
+    try {
+      await this.cobranca.criarCobranca(
+        Number(reserva.reserva_id),
+        Number(valor.toFixed(2)),
+      );
+    } catch (erro) {
+      await this.prisma.reserva.update({
+        where: { reserva_id: reserva.reserva_id },
+        data: {
+          reserva_status: StatusReserva.CANCELADA,
+          reserva_cancelada: new Date(),
+          reserva_atualizada: new Date(),
+        },
+      });
+      throw erro;
+    }
+
+    return reserva;
   }
 
   findAll() {
@@ -108,11 +189,44 @@ export class ReservasService {
       );
     }
 
+    // Cancela as cobranças antes da reserva. Se falhar, a reserva continua ativa
+    // e a operação pode ser repetida, porque o cancelamento de cobrança é idempotente.
+    const cobrancas = await this.cobranca.listarPorReserva(id);
+    for (const item of cobrancas.filter((c) => c.cobranca_status !== 2)) {
+      await this.cobranca.cancelarCobranca(item.cobranca_id);
+    }
+
     return this.prisma.reserva.update({
       where: { reserva_id: BigInt(id) },
       data: {
         reserva_status: StatusReserva.CANCELADA,
         reserva_cancelada: new Date(),
+        reserva_atualizada: new Date(),
+      },
+    });
+  }
+
+  /** Chamado pela Cobrança quando o pagamento da reserva é confirmado. */
+  async confirmarPagamento(id: number, cobrancaId: number, valorPago: number) {
+    const reserva = await this.findOne(id);
+
+    // Idempotente: uma segunda notificação não altera nada.
+    if (reserva.reserva_status === StatusReserva.CONFIRMADA) {
+      return reserva;
+    }
+
+    if (reserva.reserva_status !== StatusReserva.PENDENTE) {
+      throw new ConflictException('Só é possível confirmar reservas pendentes.');
+    }
+
+    this.logger.log(
+      `Reserva ${id} confirmada pela cobrança ${cobrancaId} (valor pago: ${valorPago}).`,
+    );
+
+    return this.prisma.reserva.update({
+      where: { reserva_id: BigInt(id) },
+      data: {
+        reserva_status: StatusReserva.CONFIRMADA,
         reserva_atualizada: new Date(),
       },
     });
