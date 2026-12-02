@@ -11,6 +11,7 @@ import { CreateReservaDto } from './dto/create-reserva.dto.js';
 import { UpdateReservaDto } from './dto/update-reserva.dto.js';
 import { StatusReserva } from './enums/status-reserva.enum.js';
 import { CobrancaClient, FrotaClient } from '../integracao/servicos-externos.js';
+import { PayloadToken, ehStaff } from '../auth/papeis.js';
 
 // Reservas nestes status ocupam o veículo no período.
 const STATUS_OCUPADOS = [
@@ -31,7 +32,7 @@ export class ReservasService {
     private readonly cobranca: CobrancaClient,
   ) {}
 
-  async create(createReservaDto: CreateReservaDto) {
+  async create(createReservaDto: CreateReservaDto, usuario: PayloadToken) {
     const retirada = new Date(createReservaDto.retiradaPrevista);
     const devolucao = new Date(createReservaDto.devolucaoPrevista);
     this.validarPeriodo(retirada, devolucao);
@@ -79,7 +80,8 @@ export class ReservasService {
 
         return tx.reserva.create({
           data: {
-            usuario_id: BigInt(createReservaDto.usuarioId),
+            // Dono da reserva é o usuário autenticado.
+            usuario_id: BigInt(usuario.sub),
             reserva_veiculo_id: BigInt(createReservaDto.veiculoId),
             reserva_retirada_prevista: retirada,
             reserva_devolucao_prevista: devolucao,
@@ -119,16 +121,20 @@ export class ReservasService {
     return reserva;
   }
 
-  findAll() {
-    return this.prisma.reserva.findMany();
+  // Cliente vê só as próprias reservas. Admin e funcionário veem todas.
+  findAll(usuario: PayloadToken) {
+    return this.prisma.reserva.findMany({
+      where: ehStaff(usuario.papel)
+        ? undefined
+        : { usuario_id: BigInt(usuario.sub) },
+    });
   }
 
-  async findOne(id: number) {
-    const reserva = await this.prisma.reserva.findUnique({
-      where: { reserva_id: BigInt(id) },
-    });
+  // Cliente que não é dono recebe 404, para não revelar que a reserva existe.
+  async findOne(id: number, usuario: PayloadToken) {
+    const reserva = await this.buscarOuFalhar(id);
 
-    if (!reserva) {
+    if (!ehStaff(usuario.papel) && reserva.usuario_id !== BigInt(usuario.sub)) {
       throw new NotFoundException(`Reserva com ID ${id} não encontrada`);
     }
 
@@ -137,7 +143,7 @@ export class ReservasService {
 
   async update(id: number, updateReservaDto: UpdateReservaDto) {
     // Lança 404 se a reserva não existir.
-    const existente = await this.findOne(id);
+    const existente = await this.buscarOuFalhar(id);
 
     const retirada = updateReservaDto.retiradaPrevista
       ? new Date(updateReservaDto.retiradaPrevista)
@@ -152,11 +158,6 @@ export class ReservasService {
     return this.prisma.reserva.update({
       where: { reserva_id: BigInt(id) },
       data: {
-        usuario_id:
-          updateReservaDto.usuarioId !== undefined
-            ? BigInt(updateReservaDto.usuarioId)
-            : undefined,
-
         reserva_veiculo_id:
           updateReservaDto.veiculoId !== undefined
             ? BigInt(updateReservaDto.veiculoId)
@@ -176,8 +177,8 @@ export class ReservasService {
     });
   }
 
-  async remove(id: number) {
-    const reserva = await this.findOne(id);
+  async remove(id: number, usuario: PayloadToken) {
+    const reserva = await this.findOne(id, usuario);
 
     if (reserva.reserva_status === StatusReserva.CANCELADA) {
       throw new BadRequestException('Esta reserva já está cancelada');
@@ -208,7 +209,7 @@ export class ReservasService {
 
   /** Chamado pela Cobrança quando o pagamento da reserva é confirmado. */
   async confirmarPagamento(id: number, cobrancaId: number, valorPago: number) {
-    const reserva = await this.findOne(id);
+    const reserva = await this.buscarOuFalhar(id);
 
     // Idempotente: uma segunda notificação não altera nada.
     if (reserva.reserva_status === StatusReserva.CONFIRMADA) {
@@ -230,6 +231,19 @@ export class ReservasService {
         reserva_atualizada: new Date(),
       },
     });
+  }
+
+  // Busca sem checar dono. Só para uso interno do serviço.
+  private async buscarOuFalhar(id: number) {
+    const reserva = await this.prisma.reserva.findUnique({
+      where: { reserva_id: BigInt(id) },
+    });
+
+    if (!reserva) {
+      throw new NotFoundException(`Reserva com ID ${id} não encontrada`);
+    }
+
+    return reserva;
   }
 
   private validarPeriodo(retirada: Date, devolucao: Date) {
