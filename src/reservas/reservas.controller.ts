@@ -6,34 +6,55 @@ import {
   Patch,
   Param,
   Delete,
-  Headers,
   ParseIntPipe,
+  Req,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ReservasService } from './reservas.service.js';
 import { CreateReservaDto } from './dto/create-reserva.dto.js';
 import { UpdateReservaDto } from './dto/update-reserva.dto.js';
 import { PagamentoConfirmadoDto } from './dto/pagamento-confirmado.dto.js';
+import { Papeis, Servico } from '../auth/decoradores.js';
+import { PAPEL, PayloadToken } from '../auth/papeis.js';
+import type { RequisicaoAutenticada } from '../auth/guards.js';
+
+// Usuário do token. Rotas com login sempre têm esse dado.
+function usuarioDaRequisicao(requisicao: RequisicaoAutenticada): PayloadToken {
+  if (!requisicao.usuario) {
+    throw new UnauthorizedException('Login necessário.');
+  }
+  return requisicao.usuario;
+}
 
 @Controller('reservas')
 export class ReservasController {
   constructor(private readonly reservasService: ReservasService) {}
 
   @Post()
-  create(@Body() createReservaDto: CreateReservaDto) {
-    return this.reservasService.create(createReservaDto);
+  create(
+    @Body() createReservaDto: CreateReservaDto,
+    @Req() requisicao: RequisicaoAutenticada,
+  ) {
+    return this.reservasService.create(
+      createReservaDto,
+      usuarioDaRequisicao(requisicao),
+    );
   }
 
   @Get()
-  findAll() {
-    return this.reservasService.findAll();
+  findAll(@Req() requisicao: RequisicaoAutenticada) {
+    return this.reservasService.findAll(usuarioDaRequisicao(requisicao));
   }
 
   @Get(':id')
-  findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.reservasService.findOne(id);
+  findOne(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() requisicao: RequisicaoAutenticada,
+  ) {
+    return this.reservasService.findOne(id, usuarioDaRequisicao(requisicao));
   }
 
+  @Papeis(PAPEL.ADMIN, PAPEL.FUNCIONARIO)
   @Patch(':id')
   update(
     @Param('id', ParseIntPipe) id: number,
@@ -43,30 +64,24 @@ export class ReservasController {
   }
 
   @Delete(':id')
-  remove(@Param('id', ParseIntPipe) id: number) {
-    return this.reservasService.remove(id);
+  remove(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() requisicao: RequisicaoAutenticada,
+  ) {
+    return this.reservasService.remove(id, usuarioDaRequisicao(requisicao));
   }
 
   // Interno: chamado pela Cobrança quando o pagamento é confirmado.
+  @Servico()
   @Post(':id/pagamento-confirmado')
   pagamentoConfirmado(
     @Param('id', ParseIntPipe) id: number,
-    @Headers('x-service-token') token: string,
     @Body() dto: PagamentoConfirmadoDto,
   ) {
-    if (!this.tokenDeServicoValido(token)) {
-      throw new UnauthorizedException('Token de serviço inválido.');
-    }
-
     return this.reservasService.confirmarPagamento(
       id,
       dto.cobranca_id,
       dto.valor_pago,
     );
-  }
-
-  private tokenDeServicoValido(token: string | undefined): boolean {
-    const esperado = process.env.SERVICE_TOKEN;
-    return !!esperado && token === esperado;
   }
 }

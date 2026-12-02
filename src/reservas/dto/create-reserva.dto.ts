@@ -7,11 +7,8 @@ import {
 } from 'class-validator';
 
 
+// O cliente é identificado pelo token, não pelo corpo da requisição.
 export class CreateReservaDto {
-  @IsInt()
-  @IsPositive()
-  usuarioId: number;
-
   @IsInt()
   @IsPositive()
   veiculoId: number;
@@ -25,6 +22,4 @@ export class CreateReservaDto {
   @IsOptional()
   @IsNumber()
   valorEstimado?: number;
-
-  
 }
