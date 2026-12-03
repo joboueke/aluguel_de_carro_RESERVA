@@ -397,15 +397,15 @@ export type reservaCreateInput = {
   reserva_id?: bigint | number
   usuario_id: bigint | number
   reserva_veiculo_id: bigint | number
-  reserva_retirada_prevista: Date | string
-  reserva_devolucao_prevista: Date | string
+  reserva_retirada_prevista?: Date | string
+  reserva_devolucao_prevista?: Date | string
   reserva_retirada_real?: Date | string | null
   reserva_devolucao_real?: Date | string | null
   reserva_quilometragem_retirada?: number | null
   reserva_quilometragem_devolucao?: number | null
   reserva_valor_estimado?: runtime.Decimal | runtime.DecimalJsLike | number | string | null
-  reserva_criada: Date | string
-  reserva_atualizada: Date | string
+  reserva_criada?: Date | string
+  reserva_atualizada?: Date | string
   reserva_cancelada?: Date | string | null
   reserva_status: number
 }
@@ -414,15 +414,15 @@ export type reservaUncheckedCreateInput = {
   reserva_id?: bigint | number
   usuario_id: bigint | number
   reserva_veiculo_id: bigint | number
-  reserva_retirada_prevista: Date | string
-  reserva_devolucao_prevista: Date | string
+  reserva_retirada_prevista?: Date | string
+  reserva_devolucao_prevista?: Date | string
   reserva_retirada_real?: Date | string | null
   reserva_devolucao_real?: Date | string | null
   reserva_quilometragem_retirada?: number | null
   reserva_quilometragem_devolucao?: number | null
   reserva_valor_estimado?: runtime.Decimal | runtime.DecimalJsLike | number | string | null
-  reserva_criada: Date | string
-  reserva_atualizada: Date | string
+  reserva_criada?: Date | string
+  reserva_atualizada?: Date | string
   reserva_cancelada?: Date | string | null
   reserva_status: number
 }
@@ -465,15 +465,15 @@ export type reservaCreateManyInput = {
   reserva_id?: bigint | number
   usuario_id: bigint | number
   reserva_veiculo_id: bigint | number
-  reserva_retirada_prevista: Date | string
-  reserva_devolucao_prevista: Date | string
+  reserva_retirada_prevista?: Date | string
+  reserva_devolucao_prevista?: Date | string
   reserva_retirada_real?: Date | string | null
   reserva_devolucao_real?: Date | string | null
   reserva_quilometragem_retirada?: number | null
   reserva_quilometragem_devolucao?: number | null
   reserva_valor_estimado?: runtime.Decimal | runtime.DecimalJsLike | number | string | null
-  reserva_criada: Date | string
-  reserva_atualizada: Date | string
+  reserva_criada?: Date | string
+  reserva_atualizada?: Date | string
   reserva_cancelada?: Date | string | null
   reserva_status: number
 }

@@ -1,4 +1,3 @@
-
 pipeline {
     agent any
 
@@ -52,10 +51,10 @@ pipeline {
                             exit 1
                         }
 
-                        for VAR in DB_URL DB_USUARIO DB_USUARIO_SENHA RESERVA; do
+                        for VAR in DB_URL DB_USUARIO DB_USUARIO_SENHA RESERVA JWT_SECRET FROTA_URL COBRANCA_URL; do
                             if ! grep -q "^${VAR}=" .env; then
-                             echo "ERRO: Variável ${VAR} não encontrada no Infisical."
-                            exit 1
+                                echo "ERRO: Variável ${VAR} não encontrada no Infisical."
+                                exit 1
                             fi
                         done
 
@@ -67,13 +66,13 @@ pipeline {
 
         stage('Validar Docker Compose') {
             steps {
-        sh 'docker compose --env-file .env config --quiet'
+                sh 'docker compose --env-file .env config --quiet'
             }
         }
 
         stage('Construir Imagem Docker') {
             steps {
-                sh 'docker compose build'
+                sh 'docker compose --env-file .env build'
             }
         }
 
@@ -100,11 +99,16 @@ pipeline {
                         exit 1
                     fi
 
-                    HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
-                        http://10.136.38.50:7543/reservas) || {
+                    HTTP_STATUS=$(curl -s \
+                        --connect-timeout 5 \
+                        --max-time 15 \
+                        -o /dev/null \
+                        -w "%{http_code}" \
+                        http://10.136.38.50:7543/health) || {
                         echo "ERRO: Não foi possível conectar à API de Reservas."
                         exit 1
                     }
+
                     if [ "$HTTP_STATUS" != "200" ]; then
                         echo "ERRO: API retornou HTTP $HTTP_STATUS."
                         exit 1
