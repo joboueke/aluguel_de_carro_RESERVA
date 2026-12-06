@@ -39,10 +39,11 @@ export class ReservasService {
 
     // 1. Frota: o veículo existe, há bloqueios de manutenção e qual a diária.
     // O valor enviado pelo cliente (valorEstimado) é ignorado: o valor é calculado aqui.
-    const existe = await this.frota.veiculoExiste(createReservaDto.veiculoId);
-    if (!existe) {
-      throw new BadRequestException('Veículo não encontrado.');
-    }
+    const ativo = await this.frota.veiculoAtivo(createReservaDto.veiculoId);
+
+if (!ativo) {
+  throw new BadRequestException('Veículo inexistente ou inativo.');
+}
 
     const bloqueios = await this.frota.listarBloqueios(
       createReservaDto.veiculoId,
@@ -154,6 +155,18 @@ export class ReservasService {
       : existente.reserva_devolucao_prevista;
 
     this.validarPeriodo(retirada, devolucao);
+    if (
+  updateReservaDto.veiculoId !== undefined &&
+  BigInt(updateReservaDto.veiculoId) !== existente.reserva_veiculo_id
+) {
+  const ativo = await this.frota.veiculoAtivo(
+    updateReservaDto.veiculoId,
+  );
+
+  if (!ativo) {
+    throw new BadRequestException('Veículo inexistente ou inativo.');
+  }
+}
 
     return this.prisma.reserva.update({
       where: { reserva_id: BigInt(id) },

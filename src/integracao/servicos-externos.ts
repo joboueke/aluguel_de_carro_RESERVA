@@ -60,6 +60,24 @@ export class FrotaClient {
     if (status === 404) return false;
     throw new BadGatewayException('Resposta inesperada da frota.');
   }
+  /** Verifica se o veículo existe e está ativo. */
+async veiculoAtivo(veiculoId: number): Promise<boolean> {
+  const { status, corpo } = await chamar<{
+    veiculo_status: number;
+  }>(`${urlFrota()}/veiculos/${veiculoId}`);
+
+  if (status === 404) return false;
+
+  if (
+    status !== 200 ||
+    !corpo ||
+    typeof corpo.veiculo_status !== 'number'
+  ) {
+    throw new BadGatewayException('Resposta inesperada da frota.');
+  }
+
+  return corpo.veiculo_status === 1;
+}
 
   /** Valor da diária da categoria do veículo, como texto decimal. */
   async buscarDiaria(veiculoId: number): Promise<string> {
