@@ -78,8 +78,34 @@ if (!ativo) {
         }
 
         const agora = new Date();
+const usuarioId = BigInt(usuario.sub);
 
-        return tx.reserva.create({
+const usuarioLocal = await tx.usuario.findUnique({
+  where: {
+    usuario_id: usuarioId,
+  },
+});
+
+const identificador = `FROTA:${usuarioId.toString()}`;
+
+if (!usuarioLocal) {
+  await tx.usuario.create({
+    data: {
+      usuario_id: usuarioId,
+      usuario_nome: identificador,
+      usuario_data_nascimento: null,
+      usuario_validade_cnh: null,
+      usuario_criado_em: agora,
+      usuario_atualizado_em: agora,
+    },
+  });
+} else if (usuarioLocal.usuario_nome !== identificador) {
+  throw new ConflictException(
+    'Conflito de identidade entre Frota e Reserva.',
+  );
+}
+
+return tx.reserva.create({
           data: {
             // Dono da reserva é o usuário autenticado.
             usuario_id: BigInt(usuario.sub),
@@ -123,24 +149,60 @@ if (!ativo) {
   }
 
   // Cliente vê só as próprias reservas. Admin e funcionário veem todas.
-  findAll(usuario: PayloadToken) {
+  async findAll(usuario: PayloadToken) {
+  if (ehStaff(usuario.papel)) {
     return this.prisma.reserva.findMany({
-      where: ehStaff(usuario.papel)
-        ? undefined
-        : { usuario_id: BigInt(usuario.sub) },
+      where: undefined,
     });
   }
 
+  const usuarioId = BigInt(usuario.sub);
+
+  const usuarioLocal = await this.prisma.usuario.findUnique({
+    where: { usuario_id: usuarioId },
+  });
+
+  if (
+    !usuarioLocal ||
+    usuarioLocal.usuario_nome !== `FROTA:${usuarioId}`
+  ) {
+    return [];
+  }
+
+  return this.prisma.reserva.findMany({
+    where: { usuario_id: usuarioId },
+  });
+}
+
   // Cliente que não é dono recebe 404, para não revelar que a reserva existe.
   async findOne(id: number, usuario: PayloadToken) {
-    const reserva = await this.buscarOuFalhar(id);
+  const reserva = await this.buscarOuFalhar(id);
 
-    if (!ehStaff(usuario.papel) && reserva.usuario_id !== BigInt(usuario.sub)) {
-      throw new NotFoundException(`Reserva com ID ${id} não encontrada`);
+  if (!ehStaff(usuario.papel)) {
+    const usuarioId = BigInt(usuario.sub);
+
+    if (reserva.usuario_id !== usuarioId) {
+      throw new NotFoundException(
+        `Reserva com ID ${id} não encontrada`,
+      );
     }
 
-    return reserva;
+    const usuarioLocal = await this.prisma.usuario.findUnique({
+      where: { usuario_id: usuarioId },
+    });
+
+    if (
+      !usuarioLocal ||
+      usuarioLocal.usuario_nome !== `FROTA:${usuarioId}`
+    ) {
+      throw new NotFoundException(
+        `Reserva com ID ${id} não encontrada`,
+      );
+    }
   }
+
+  return reserva;
+}
 
   async update(id: number, updateReservaDto: UpdateReservaDto) {
     // Lança 404 se a reserva não existir.

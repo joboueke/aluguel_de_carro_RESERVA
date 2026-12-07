@@ -12,7 +12,13 @@ const reservaDeOutro = {
 
 function montar() {
   const prisma = {
-    reserva: {
+  usuario: {
+    findUnique: vi.fn().mockResolvedValue({
+      usuario_id: 5n,
+      usuario_nome: 'FROTA:5',
+    }),
+  },
+  reserva: {
       findUnique: vi.fn().mockResolvedValue(reservaDeOutro),
       findMany: vi.fn().mockResolvedValue([]),
     },
@@ -49,4 +55,37 @@ describe('ReservasService: isolamento por usuário', () => {
     await service.findAll({ sub: '2', papel: PAPEL.FUNCIONARIO });
     expect(prisma.reserva.findMany).toHaveBeenCalledWith({ where: undefined });
   });
+  it('cliente com conflito de identidade não lista reservas', async () => {
+  const { service, prisma } = montar();
+
+  prisma.usuario.findUnique.mockResolvedValue({
+    usuario_id: 5n,
+    usuario_nome: 'Usuario antigo',
+  });
+
+  await expect(
+    service.findAll({ sub: '5', papel: PAPEL.CLIENTE }),
+  ).resolves.toEqual([]);
+
+  expect(prisma.reserva.findMany).not.toHaveBeenCalled();
+});
+
+it('cliente com conflito de identidade não acessa reserva', async () => {
+  const { service, prisma } = montar();
+
+  prisma.reserva.findUnique.mockResolvedValue({
+    reserva_id: 1n,
+    usuario_id: 5n,
+    reserva_status: 1,
+  });
+
+  prisma.usuario.findUnique.mockResolvedValue({
+    usuario_id: 5n,
+    usuario_nome: 'Usuario antigo',
+  });
+
+  await expect(
+    service.findOne(1, { sub: '5', papel: PAPEL.CLIENTE }),
+  ).rejects.toBeInstanceOf(NotFoundException);
+});
 });
